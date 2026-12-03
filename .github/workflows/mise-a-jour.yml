@@ -2,6 +2,7 @@
 # - toutes les 30 minutes : regarde si la SNCF a publié de nouvelles données
 # - si oui : met à jour le dossier data/ et republie le site
 # - à chaque modification du site : republie le site
+# - à chaque publication : prépare les horaires TER / Intercités de l'onglet « Max + TER »
 name: Mise à jour des trains et du site
 
 on:
@@ -35,7 +36,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Récupérer les données SNCF
         if: github.event_name != 'push' || hashFiles('data/meta.json') == ''
@@ -44,6 +45,10 @@ jobs:
       - name: Tester la recherche de correspondances sur les vraies données
         if: hashFiles('data/meta.json') != ''
         run: node tests/test-routing.mjs || echo "::warning::Un test de correspondance a échoué, voir le journal"
+
+      - name: Tester l'onglet Max + TER
+        if: hashFiles('data/meta.json') != ''
+        run: node tests/test-mixte.mjs || echo "::warning::Un test Max + TER a échoué, voir le journal"
 
       - name: Enregistrer les nouvelles données
         id: commit
@@ -71,6 +76,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Préparer les horaires TER et Intercités (onglet Max + TER)
+        continue-on-error: true
+        run: node scripts/build-regional.mjs
 
       - uses: actions/configure-pages@v5
 

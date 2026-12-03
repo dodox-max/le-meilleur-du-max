@@ -4,7 +4,8 @@
 
   var CONFIG = window.MAX_CONFIG || {};
   var PAGE = 20;
-  var state = { meta: null, net: null, days: {}, options: [], byCode: {}, loadError: null };
+  var state = { meta: null, net: null, days: {}, options: [], byCode: {}, loadError: null,
+    reg: null, regPromise: null, regOptions: [], regDays: {}, regCtx: {} };
 
   // ---------------------------------------------------------------- outils
   function $(id) { return document.getElementById(id); }
@@ -69,6 +70,7 @@
       showFreshness();
       setupDates();
       fillRegions();
+      loadRegional();
     }).catch(function (e) {
       state.loadError = e;
       $('fresh').textContent = 'Données indisponibles pour le moment';
@@ -114,11 +116,11 @@
     state.options = opts;
   }
 
-  function findOptions(q) {
+  function findOptions(q, list) {
     var n = norm(q);
     if (!n) return [];
     var scored = [];
-    state.options.forEach(function (o) {
+    (list || state.options).forEach(function (o) {
       var s = -1;
       if (o.key.indexOf(n) === 0) s = o.city ? 0 : 1;
       else if ((' ' + o.key).indexOf(' ' + n) !== -1) s = 2;
@@ -130,8 +132,9 @@
   }
 
   var combos = {};
-  function Combo(id) {
+  function Combo(id, source) {
     var input = $(id), box = input.parentNode, list = null, items = [], active = -1;
+    source = source || function () { return state.options; };
     var self = { value: null, input: input };
     input.setAttribute('role', 'combobox');
     input.setAttribute('aria-autocomplete', 'list');
@@ -155,9 +158,9 @@
       return esc(label.slice(0, i)) + '<mark>' + esc(label.slice(i, i + n.length)) + '</mark>' + esc(label.slice(i + n.length));
     }
     function render() {
-      if (!state.net) return;
+      if (!source().length) return;
       var q = input.value;
-      items = findOptions(q);
+      items = findOptions(q, source());
       if (!list) {
         list = document.createElement('ul');
         list.id = id + '-list';
@@ -203,7 +206,7 @@
     /** Valeur choisie, ou meilleure correspondance du texte tapé */
     self.get = function () {
       if (self.value) return self.value;
-      var found = findOptions(input.value.replace(/\(toutes les gares\)/, ''));
+      var found = findOptions(input.value.replace(/\(toutes les gares\)/, ''), source());
       if (found.length) { choose(found[0]); return found[0]; }
       input.setCustomValidity('Choisissez une gare dans la liste');
       input.reportValidity();
@@ -241,7 +244,7 @@
     var days = state.meta.days, first = days[0], last = days[days.length - 1];
     var today = parisToday();
     var def = days.indexOf(today) !== -1 ? today : first;
-    ['ex-d1', 'ex-d2', 'rt-date', 'al-date'].forEach(function (id) {
+    ['ex-d1', 'ex-d2', 'rt-date', 'mx-date', 'al-date'].forEach(function (id) {
       var el = $(id);
       el.min = first > today ? today : first;
       el.max = last;
@@ -282,6 +285,12 @@
       { label: 'Samedi', from: satStart },
       { label: 'Dimanche', from: sun }
     ], function (d) { $('rt-date').value = d.from; });
+    chips($('mx-quick'), [
+      { label: "Aujourd'hui", from: today },
+      { label: 'Demain', from: addDays(today, 1) },
+      { label: 'Samedi', from: satStart },
+      { label: 'Dimanche', from: sun }
+    ], function (d) { $('mx-date').value = d.from; });
   }
 
   function syncMode() {
@@ -636,6 +645,255 @@
     if (more) more.addEventListener('click', function () { route.shown += PAGE; renderRoute(); });
   }
 
+  // ---------------------------------------------------------------- Max + TER : données
+  function loadRegional() {
+    if (state.regPromise) return state.regPromise;
+    state.regPromise = getJSON('data/regional/stops.json?t=' + Date.now()).then(function (reg) {
+      state.reg = reg;
+      buildRegOptions();
+      return reg;
+    }).catch(function (e) { state.regPromise = null; throw e; });
+    return state.regPromise;
+  }
+
+  function regName(i) { return state.reg.stops[i][1].replace(/\s+Hall\s.*$/i, ''); }
+
+  function buildRegOptions() {
+    var reg = state.reg, net = state.net, opts = [], hasMax = {};
+    Object.keys(reg.max).forEach(function (m) { hasMax[reg.max[m]] = 1; });
+    Object.keys(net.cities).forEach(function (k) {
+      var ids = [];
+      net.cities[k].members.forEach(function (m) {
+        var s = reg.max[m];
+        if (s !== undefined && ids.indexOf(s) < 0) ids.push(s);
+      });
+      if (ids.length > 1) opts.push({ label: net.cities[k].name, sub: 'toutes les gares', reg: ids, city: true });
+    });
+    reg.stops.forEach(function (s, i) {
+      opts.push({ label: regName(i), sub: hasMax[i] ? 'gare TGV Max' : '', reg: [i] });
+    });
+    opts.forEach(function (o) { o.key = norm(o.label); });
+    opts.sort(function (a, b) { return a.label.localeCompare(b.label, 'fr'); });
+    state.regOptions = opts;
+  }
+
+  function loadRegDay(d) {
+    if (state.regDays[d]) return state.regDays[d];
+    if (state.reg.days.indexOf(d) === -1) { state.regDays[d] = Promise.resolve(null); return state.regDays[d]; }
+    state.regDays[d] = getJSON('data/regional/days/' + d + '.json?v=' + state.reg.stamp)
+      .then(function (x) { return x.trips; })
+      .catch(function (e) { delete state.regDays[d]; throw e; });
+    return state.regDays[d];
+  }
+
+  // ---------------------------------------------------------------- Max + TER : réductions
+  var REDUC_KEY = 'meilleur-du-max-reductions';
+  function readReduc() {
+    var r = { ter: 0, ic: 0 };
+    try {
+      var x = JSON.parse(localStorage.getItem(REDUC_KEY) || 'null');
+      if (x) { r.ter = +x.ter || 0; r.ic = +x.ic || 0; }
+    } catch (e) { /* stockage indisponible : pas grave */ }
+    return r;
+  }
+  function clampPct(v) { v = Math.round(+v || 0); return Math.max(0, Math.min(100, v)); }
+  function saveReduc() {
+    var r = { ter: clampPct($('mx-ter').value), ic: clampPct($('mx-ic').value) };
+    try { localStorage.setItem(REDUC_KEY, JSON.stringify(r)); } catch (e) { /* idem */ }
+    showReducSum(r);
+    return r;
+  }
+  function showReducSum(r) {
+    var parts = [];
+    if (r.ter) parts.push('TER −' + r.ter + ' %');
+    if (r.ic) parts.push('Intercités −' + r.ic + ' %');
+    $('mx-reduc-sum').textContent = parts.length ? '(' + parts.join(', ') + ')' : '(aucune)';
+  }
+  function setupReduc() {
+    var r = readReduc();
+    $('mx-ter').value = r.ter;
+    $('mx-ic').value = r.ic;
+    showReducSum(r);
+    ['mx-ter', 'mx-ic'].forEach(function (id) { $(id).addEventListener('change', saveReduc); });
+    document.querySelectorAll('#mx-reduc-box [data-preset]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var p = b.dataset.preset;
+        if (p === 'avantage') $('mx-ic').value = 30;
+        else if (p === 'region') $('mx-ter').value = 50;
+        else { $('mx-ter').value = 0; $('mx-ic').value = 0; }
+        saveReduc();
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- Max + TER : recherche
+  var mixte = { res: null, view: 'cheap', shown: 8 };
+
+  function runMixte(e) {
+    if (e) e.preventDefault();
+    var out = $('mx-results');
+    if (!ready(out, runMixte)) return;
+    if (!state.reg) {
+      loading(out, 'Chargement des horaires TER…');
+      loadRegional().then(function () { runMixte(); }).catch(function () {
+        out.innerHTML = '<div class="state error">' + ICON_ERR + '<h3>Les horaires TER ne sont pas disponibles</h3>' +
+          '<p>Ils sont préparés à chaque mise à jour du site. Réessayez un peu plus tard ; les autres onglets fonctionnent normalement.</p>' +
+          '<button type="button" class="go">Réessayer</button></div>';
+        out.querySelector('button').addEventListener('click', runMixte);
+      });
+      return;
+    }
+    var A = combos['mx-from'].get(); if (!A) return;
+    var B = combos['mx-to'].get(); if (!B) return;
+    var date = $('mx-date').value;
+    if (!date) return;
+    if (A.reg.some(function (x) { return B.reg.indexOf(x) !== -1; })) {
+      empty(out, 'Départ et arrivée identiques', 'Choisissez deux gares différentes.');
+      return;
+    }
+    var reduc = saveReduc();
+    loading(out, 'Recherche des meilleures combinaisons Max + TER…');
+    Promise.all([contextFor(date), loadRegDay(date)]).then(function (x) {
+      var ctx = x[0], trips = x[1];
+      if (!trips) {
+        empty(out, 'Pas d\'horaires TER pour ce jour', 'Les horaires couvrent les mêmes jours que les places Max. Choisissez une autre date.');
+        return;
+      }
+      setTimeout(function () {
+        var rctx = state.regCtx[date] || (state.regCtx[date] = Mixte.prepare(state.reg, trips));
+        var r = Mixte.search(ctx, rctx, A.reg, B.reg, {
+          fromMin: toMin($('mx-t1').value, 0),
+          toMin: toMin($('mx-t2').value, 1439),
+          reduc: reduc
+        });
+        mixte.res = { A: A, B: B, date: date, r: r };
+        mixte.view = 'cheap';
+        mixte.shown = 8;
+        renderMixte();
+      }, 20);
+    }).catch(function () { error(out, runMixte); });
+  }
+
+  function euro(x) {
+    return x.toLocaleString('fr-FR', { minimumFractionDigits: x % 1 ? 2 : 0, maximumFractionDigits: 2 }) + ' €';
+  }
+  function priceText(p) {
+    if (p.hi <= 0) return '0 €';
+    if (p.lo === p.hi) return (p.est ? '≈ ' : '') + euro(p.lo);
+    return euro(p.lo) + ' à ' + euro(p.hi);
+  }
+
+  var MIXTE_VIEWS = {
+    cheap: { label: 'Le moins cher', why: 'Du moins cher au plus cher. À prix égal, celui qui arrive le plus tôt.' },
+    fast: { label: 'Le plus rapide', why: 'Du trajet le plus court au plus long, attentes comprises.' },
+    balanced: { label: 'Le meilleur compromis', why: 'Un mélange du prix et du temps : 1 h de trajet compte comme 7,20 € et chaque changement comme 1 €.' }
+  };
+
+  function renderMixte() {
+    var out = $('mx-results'), X = mixte.res, r = X.r;
+    var title = '<div class="res-head"><h2 class="res-title">' + esc(X.A.label) + ' → ' + esc(X.B.label) + '</h2>' +
+      '<p class="res-sub">' + esc(fmtDate(X.date, true)) + '</p></div>';
+    if (!r.all.length) {
+      empty(out, 'Aucune combinaison trouvée',
+        'Ni avec le Max seul, ni avec un TER ou un Intercités en plus (correspondances de 3 h maximum). Essayez une autre date ou élargissez les horaires.',
+        [{ label: 'Essayer le lendemain', run: function () { $('mx-date').value = addDays(X.date, 1); runMixte(); } }]);
+      out.insertAdjacentHTML('afterbegin', title);
+      return;
+    }
+    var list = r[mixte.view];
+    var h = title + '<div class="subtabs" role="tablist">';
+    Object.keys(MIXTE_VIEWS).forEach(function (v) {
+      h += '<button role="tab" data-v="' + v + '" aria-selected="' + (mixte.view === v) + '">' + MIXTE_VIEWS[v].label + '</button>';
+    });
+    h += '</div><p class="mx-why">' + esc(MIXTE_VIEWS[mixte.view].why) + '</p><div class="journeys">';
+    list.slice(0, mixte.shown).forEach(function (j) { h += mixteHTML(j); });
+    h += '</div>';
+    if (list.length > mixte.shown) {
+      h += '<div class="more-results"><button type="button" class="go secondary" id="mx-more">Afficher ' +
+        Math.min(8, list.length - mixte.shown) + ' trajets de plus</button></div>';
+    }
+    h += '<p class="res-sub" style="margin:14px 4px 0">Prix TER : estimation à partir de la distance, plein tarif moins vos réductions. Prix Intercités : tarifs SNCF, de la place la moins chère à la plus chère selon le remplissage. Vérifiez toujours avant d\'acheter.</p>';
+    out.innerHTML = h;
+    out.querySelectorAll('.subtabs button').forEach(function (b) {
+      b.addEventListener('click', function () { mixte.view = b.dataset.v; mixte.shown = 8; renderMixte(); });
+    });
+    var more = $('mx-more');
+    if (more) more.addEventListener('click', function () { mixte.shown += 8; renderMixte(); });
+  }
+
+  function partEnd(p) { return p.type === 'max' ? p.j.legs[p.j.legs.length - 1] : p; }
+  function partDep(p) { return p.type === 'max' ? p.j.dep : p.dep; }
+  function partArr(p) { return p.type === 'max' ? p.j.legs[p.j.legs.length - 1].arr : p.arr; }
+
+  function mixteHTML(j) {
+    var free = j.price.hi <= 0;
+    var h = '<article class="journey"><div class="j-head">' +
+      '<span class="j-times">' + fmtTime(j.dep) + ' → ' + fmtTime(j.arr) + nextDayTag(j.arr) + '</span>' +
+      '<span class="j-price ' + (free ? 'free' : 'cost') + '">' + esc(priceText(j.price)) + '</span>' +
+      '<span class="pill">' + fmtDur(j.duration) + '</span>' +
+      (j.nCorr === 0 ? '<span class="pill direct">Direct</span>'
+        : '<span class="pill corr">' + plural(j.nCorr, 'correspondance', 'correspondances') + '</span>') +
+      '</div>';
+    // Phrase qui résume l'astuce
+    var kinds = j.parts.filter(function (p) { return p.type !== 'walk'; });
+    if (kinds.length === 1 && kinds[0].type === 'max') {
+      h += '<p class="j-switch">Uniquement des trains Max à 0 €.</p>';
+    } else if (kinds.length === 1) {
+      h += '<p class="j-switch">Sans Max : ' + esc(kinds[0].modeLabel) + ' direct.</p>';
+    } else if (kinds[0].type === 'max') {
+      h += '<p class="j-switch">Descendez du Max à <b>' + esc(regName(kinds[1].from)) + '</b>, puis ' + esc(kinds[1].modeLabel) + ' jusqu\'à l\'arrivée.</p>';
+    } else {
+      h += '<p class="j-switch">' + esc(kinds[0].modeLabel) + ' jusqu\'à <b>' + esc(regName(kinds[0].to)) + '</b>, puis le Max.</p>';
+    }
+    h += '<ol class="line">';
+    var prev = null;
+    j.parts.forEach(function (p) {
+      if (p.type === 'walk') {
+        h += '<li class="gap walk"><b>Changement de gare :</b> ' + esc(st(p.from).n) + ' → ' + esc(st(p.to).n) +
+          ', comptez environ ' + fmtDur(p.minutes) + ' en transports en commun.</li>';
+        prev = { arr: partArr(prev), walked: true, at: st(p.to).n };
+        return;
+      }
+      if (prev) {
+        var wait = partDep(p) - prev.arr;
+        var at = p.type === 'paid' ? regName(p.from) : st(p.j.legs[0].o).n;
+        h += '<li class="gap"><b>Correspondance :</b> ' + fmtDur(wait) + (prev.walked ? ' au total' : '') + ' à ' + esc(at) + '.</li>';
+      }
+      if (p.type === 'max') {
+        p.j.legs.forEach(function (l, i) {
+          if (i > 0) h += gapHTML(p.j.steps[i - 1], l);
+          h += '<li class="leg max">' +
+            '<div class="stop"><time>' + fmtTime(l.dep) + '</time><span class="st">' + esc(st(l.o).n) + nextDayTag(l.dep) + '</span></div>' +
+            '<p class="train-no"><span class="tag max">MAX 0 €</span>Train n° <b>' + esc(l.t) + '</b>, ' + fmtDur(l.arr - l.dep) + '</p>' +
+            '<div class="stop"><time>' + fmtTime(l.arr) + '</time><span class="st">' + esc(st(l.d).n) + nextDayTag(l.arr) + '</span></div>' +
+            '</li>';
+        });
+        if (p.j.finalTransfer) {
+          h += '<li class="gap walk"><b>Changement de gare :</b> rejoignez ' + esc(st(p.j.finalTransfer.to).n) +
+            ', comptez environ ' + fmtDur(p.j.finalTransfer.minutes) + ' en transports en commun.</li>';
+        }
+      } else {
+        var pr = p.price;
+        var info = pr.lo === pr.hi ? (pr.est ? '≈ ' : '') + euro(pr.lo) + (pr.est ? ' (estimé)' : '')
+          : euro(pr.lo) + ' à ' + euro(pr.hi) + (pr.est ? ' (estimé)' : ' selon remplissage');
+        h += '<li class="leg paid">' +
+          '<div class="stop"><time>' + fmtTime(p.dep) + '</time><span class="st">' + esc(regName(p.from)) + nextDayTag(p.dep) + '</span></div>' +
+          '<p class="train-no"><span class="tag paid">' + esc(p.modeLabel) + ' · ' + esc(info) + '</span>n° <b>' + esc(p.num) + '</b>, ' + fmtDur(p.arr - p.dep) + '</p>' +
+          '<div class="stop"><time>' + fmtTime(p.arr) + '</time><span class="st">' + esc(regName(p.to)) + nextDayTag(p.arr) + '</span></div>' +
+          '</li>';
+      }
+      prev = { arr: partArr(p) };
+    });
+    h += '</ol>';
+    var nMax = 0;
+    j.parts.forEach(function (p) { if (p.type === 'max') nMax += p.j.legs.length; });
+    var bits = [];
+    if (nMax) bits.push(plural(nMax, 'réservation MAX', 'réservations MAX'));
+    if (j.paid) bits.push('1 billet ' + j.paid.modeLabel + ' ' + regName(j.paid.from) + ' → ' + regName(j.paid.to) + ' à acheter');
+    h += '<p class="j-total">Durée totale <b>' + fmtDur(j.duration) + '</b>. ' + esc(bits.join(', ')) + '.</p>';
+    return h + '</article>';
+  }
+
   // ---------------------------------------------------------------- alertes
   function alertsOn() { return !!(CONFIG.alertsUrl && /^https:\/\//.test(CONFIG.alertsUrl)); }
 
@@ -702,7 +960,15 @@
 
   // ---------------------------------------------------------------- démarrage
   var selectTab = setupTabs();
-  ['ex-from', 'rt-from', 'rt-to', 'al-from', 'al-to'].forEach(Combo);
+  ['ex-from', 'rt-from', 'rt-to', 'al-from', 'al-to'].forEach(function (id) { Combo(id); });
+  ['mx-from', 'mx-to'].forEach(function (id) { Combo(id, function () { return state.regOptions; }); });
+  setupReduc();
+  $('form-mixte').addEventListener('submit', runMixte);
+  $('mx-swap').addEventListener('click', function () {
+    var a = combos['mx-from'], b = combos['mx-to'];
+    var va = a.value, vb = b.value, ta = a.input.value, tb = b.input.value;
+    a.value = vb; b.value = va; a.input.value = tb; b.input.value = ta;
+  });
   document.querySelectorAll('input[name="ex-mode"]').forEach(function (r) { r.addEventListener('change', syncMode); });
   $('form-explore').addEventListener('submit', runExplore);
   $('form-route').addEventListener('submit', runRoute);

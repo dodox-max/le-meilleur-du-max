@@ -21,6 +21,13 @@ export const KNOWN_CODES = {
   FRLPE: 'Lyon Perrache',
 };
 
+// Code UIC des gares (horaires SNCF) pour les gares Max qu'on veut fixer à la main.
+// Les autres sont retrouvées automatiquement grâce aux numéros de train.
+export const KNOWN_UIC = {
+  FRPMO: '87391003', FRPAZ: '87547000', FRPLY: '87686006', FRPNO: '87271007', FRPST: '87113001',
+  FRLPD: '87723197', FRLPE: '87722025',
+};
+
 // Temps de transfert réalistes (transports en commun + marge), en minutes.
 export const TRANSFERS = {
   'FRPLY|FRPAZ': 25, 'FRPLY|FRPNO': 35, 'FRPLY|FRPST': 40, 'FRPLY|FRPMO': 45,

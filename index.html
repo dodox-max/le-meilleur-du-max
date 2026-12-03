@@ -25,13 +25,17 @@
   </header>
 
   <nav class="tabs wrap" role="tablist" aria-label="Choisir une recherche">
-    <button role="tab" id="tab-explore" aria-controls="panel-explore" aria-selected="true">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>
-      Où puis-je aller ?
-    </button>
-    <button role="tab" id="tab-route" aria-controls="panel-route" aria-selected="false" tabindex="-1">
+    <button role="tab" id="tab-route" aria-controls="panel-route" aria-selected="true">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="6" r="2.5"/><path d="M7.5 18H14a3.5 3.5 0 0 0 0-7h-4a3.5 3.5 0 0 1 0-7h6.5"/></svg>
       De A à B
+    </button>
+    <button role="tab" id="tab-explore" aria-controls="panel-explore" aria-selected="false" tabindex="-1">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>
+      Où aller ?
+    </button>
+    <button role="tab" id="tab-mixte" aria-controls="panel-mixte" aria-selected="false" tabindex="-1">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M9 21l1.5-4M15 21l-1.5-4"/><circle cx="9" cy="14" r=".6"/><circle cx="15" cy="14" r=".6"/></svg>
+      Max + TER
     </button>
     <button role="tab" id="tab-alerts" aria-controls="panel-alerts" aria-selected="false" tabindex="-1">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
@@ -40,8 +44,46 @@
   </nav>
 
   <main class="wrap">
+    <!-- ============ Module 2 ============ -->
+    <section id="panel-route" role="tabpanel" aria-labelledby="tab-route">
+      <form class="card search" id="form-route" autocomplete="off">
+        <div class="ab">
+          <div class="field">
+            <label for="rt-from">Départ</label>
+            <div class="combo" data-combo="rt-from">
+              <input id="rt-from" type="text" placeholder="Gare ou ville de départ" required>
+            </div>
+          </div>
+          <button type="button" class="swap" id="rt-swap" aria-label="Inverser départ et arrivée">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></svg>
+          </button>
+          <div class="field">
+            <label for="rt-to">Arrivée</label>
+            <div class="combo" data-combo="rt-to">
+              <input id="rt-to" type="text" placeholder="Gare ou ville d'arrivée" required>
+            </div>
+          </div>
+        </div>
+        <div class="row2">
+          <label class="date"><span>Le</span><input type="date" id="rt-date" required></label>
+          <div class="field">
+            <span class="label">Départ entre</span>
+            <div class="time-range">
+              <input type="time" id="rt-t1" value="05:00" aria-label="Départ au plus tôt">
+              <span>et</span>
+              <input type="time" id="rt-t2" value="23:59" aria-label="Départ au plus tard">
+            </div>
+          </div>
+        </div>
+        <div class="quick" id="rt-quick"></div>
+        <button class="go" type="submit">Chercher les trains</button>
+      </form>
+
+      <div id="rt-results" class="results" aria-live="polite"></div>
+    </section>
+
     <!-- ============ Module 1 ============ -->
-    <section id="panel-explore" role="tabpanel" aria-labelledby="tab-explore">
+    <section id="panel-explore" role="tabpanel" aria-labelledby="tab-explore" hidden>
       <form class="card search" id="form-explore" autocomplete="off">
         <div class="field">
           <label for="ex-from">Je pars de</label>
@@ -99,42 +141,64 @@
       <div id="ex-results" class="results" aria-live="polite"></div>
     </section>
 
-    <!-- ============ Module 2 ============ -->
-    <section id="panel-route" role="tabpanel" aria-labelledby="tab-route" hidden>
-      <form class="card search" id="form-route" autocomplete="off">
+    <!-- ============ Max + TER ============ -->
+    <section id="panel-mixte" role="tabpanel" aria-labelledby="tab-mixte" hidden>
+      <form class="card search" id="form-mixte" autocomplete="off">
+        <div>
+          <h2 class="card-title">Le Max, puis un TER</h2>
+          <p class="hint">Pour les gares sans Max : le site cherche où descendre du Max (Nantes ? La Roche-sur-Yon ?) et quel TER ou Intercités payant prendre ensuite, ou avant. Un seul train payant par trajet.</p>
+        </div>
         <div class="ab">
           <div class="field">
-            <label for="rt-from">Départ</label>
-            <div class="combo" data-combo="rt-from">
-              <input id="rt-from" type="text" placeholder="Gare ou ville de départ" required>
+            <label for="mx-from">Départ</label>
+            <div class="combo" data-combo="mx-from">
+              <input id="mx-from" type="text" placeholder="Ex. Paris" required>
             </div>
           </div>
-          <button type="button" class="swap" id="rt-swap" aria-label="Inverser départ et arrivée">
+          <button type="button" class="swap" id="mx-swap" aria-label="Inverser départ et arrivée">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></svg>
           </button>
           <div class="field">
-            <label for="rt-to">Arrivée</label>
-            <div class="combo" data-combo="rt-to">
-              <input id="rt-to" type="text" placeholder="Gare ou ville d'arrivée" required>
+            <label for="mx-to">Arrivée (toutes les gares SNCF)</label>
+            <div class="combo" data-combo="mx-to">
+              <input id="mx-to" type="text" placeholder="Ex. Luçon" required>
             </div>
           </div>
         </div>
         <div class="row2">
-          <label class="date"><span>Le</span><input type="date" id="rt-date" required></label>
+          <label class="date"><span>Le</span><input type="date" id="mx-date" required></label>
           <div class="field">
             <span class="label">Départ entre</span>
             <div class="time-range">
-              <input type="time" id="rt-t1" value="05:00" aria-label="Départ au plus tôt">
+              <input type="time" id="mx-t1" value="05:00" aria-label="Départ au plus tôt">
               <span>et</span>
-              <input type="time" id="rt-t2" value="23:59" aria-label="Départ au plus tard">
+              <input type="time" id="mx-t2" value="23:59" aria-label="Départ au plus tard">
             </div>
           </div>
         </div>
-        <div class="quick" id="rt-quick"></div>
-        <button class="go" type="submit">Chercher les trains</button>
+        <div class="quick" id="mx-quick"></div>
+        <details class="more" id="mx-reduc-box">
+          <summary>Mes cartes de réduction <span class="reduc-sum" id="mx-reduc-sum"></span></summary>
+          <div class="reduc">
+            <p class="hint">Indiquez vos réductions : elles sont gardées sur cet appareil pour les prochaines recherches. Aucun numéro de carte n'est demandé.</p>
+            <div class="quick">
+              <button type="button" class="chip" data-preset="avantage">Carte Avantage Jeune</button>
+              <button type="button" class="chip" data-preset="region">Carte jeune de ma région</button>
+              <button type="button" class="chip" data-preset="none">Aucune carte</button>
+            </div>
+            <div class="reduc-grid">
+              <label class="field"><span class="label">Réduction sur les TER</span>
+                <span class="pct"><input type="number" id="mx-ter" min="0" max="100" step="5" value="0" inputmode="numeric"> %</span></label>
+              <label class="field"><span class="label">Réduction sur les Intercités</span>
+                <span class="pct"><input type="number" id="mx-ic" min="0" max="100" step="5" value="0" inputmode="numeric"> %</span></label>
+            </div>
+            <p class="hint small">Repères : la Carte Avantage Jeune donne en général −30 % sur les Intercités ; les cartes jeunes régionales donnent souvent −25 à −50 % sur les TER de leur région. Vérifiez le pourcentage exact de votre carte.</p>
+          </div>
+        </details>
+        <button class="go" type="submit">Trouver le moins cher</button>
       </form>
 
-      <div id="rt-results" class="results" aria-live="polite"></div>
+      <div id="mx-results" class="results" aria-live="polite"></div>
     </section>
 
     <!-- ============ Alertes ============ -->
@@ -190,11 +254,12 @@
   </main>
 
   <footer class="foot wrap">
-    <p>Données : open data SNCF « Disponibilité à 30 jours de places MAX JEUNE et MAX SENIOR » (licence ODbL), mises à jour par la SNCF une fois par jour. Les places affichées peuvent être parties entre-temps : vérifiez toujours au moment de réserver. Site personnel, sans lien avec la SNCF.</p>
+    <p>Données : open data SNCF « Disponibilité à 30 jours de places MAX JEUNE et MAX SENIOR » (licence ODbL), mises à jour par la SNCF une fois par jour. Onglet « Max + TER » : horaires SNCF (GTFS) et tarifs Intercités de l'open data SNCF ; les prix TER sont des estimations. Les places affichées peuvent être parties entre-temps : vérifiez toujours au moment de réserver. Site personnel, sans lien avec la SNCF.</p>
   </footer>
 
   <script src="assets/config.js"></script>
   <script src="assets/routing.js"></script>
+  <script src="assets/mixte.js"></script>
   <script src="assets/app.js"></script>
 </body>
 </html>
