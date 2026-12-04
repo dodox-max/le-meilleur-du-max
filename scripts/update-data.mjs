@@ -122,10 +122,11 @@ async function main() {
   };
 
   const byDay = new Map();
-  let kept = 0, skippedBus = 0;
+  const fullByDay = new Map(); // trains MAX complets au moment du relevé (« pas de place à 0 € »)
+  let kept = 0, full = 0, skippedBus = 0;
   for (const r of rows) {
     if (r.length < header.length - 1) continue;
-    if (!YES.has(String(r[col.avail]).trim().toLowerCase())) continue;
+    const avail = YES.has(String(r[col.avail]).trim().toLowerCase());
     const axe = col.axe >= 0 ? normalize(r[col.axe]) : '';
     const entity = col.entity >= 0 ? normalize(r[col.entity]) : '';
     if (axe.includes('AUTOCAR') || entity.includes('AUTOCAR')) { skippedBus++; continue; }
@@ -138,11 +139,12 @@ async function main() {
     const d = idx(r[col.dCode], r[col.dName]);
     if (o === d) continue;
     const train = String(r[col.train]).trim();
-    if (!byDay.has(date)) byDay.set(date, []);
-    byDay.get(date).push([train, o, d, dep, arr]);
-    kept++;
+    const target = avail ? byDay : fullByDay;
+    if (!target.has(date)) target.set(date, []);
+    target.get(date).push([train, o, d, dep, arr]);
+    if (avail) kept++; else full++;
   }
-  console.log(`${kept} trajets avec places MAX gardés (${skippedBus} autocars ignorés).`);
+  console.log(`${kept} trajets avec places MAX gardés, ${full} trajets complets gardés à part (${skippedBus} autocars ignorés).`);
   if (kept === 0) throw new Error('Aucun trajet disponible trouvé : le format des données a peut-être changé.');
 
   // Gares : nom lisible, ville, région
@@ -185,7 +187,8 @@ async function main() {
   const days = [...byDay.keys()].sort();
   for (const day of days) {
     const list = byDay.get(day).sort((a, b) => a[3] - b[3]);
-    fs.writeFileSync(path.join(DAYS, `${day}.json`), JSON.stringify({ date: day, rows: list }));
+    const fullList = (fullByDay.get(day) || []).sort((a, b) => a[3] - b[3]);
+    fs.writeFileSync(path.join(DAYS, `${day}.json`), JSON.stringify({ date: day, rows: list, full: fullList }));
   }
   fs.writeFileSync(path.join(DATA, 'stations.json'), JSON.stringify({ stations: out, cities, transfers }));
   const meta = {
@@ -194,6 +197,7 @@ async function main() {
     stamp,
     days,
     trips: kept,
+    fullTrips: full,
     stations: out.length,
   };
   fs.writeFileSync(path.join(DATA, 'meta.json'), JSON.stringify(meta, null, 2));

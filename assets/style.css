@@ -281,3 +281,30 @@ input[type="number"] {
 .tag.max { background: #DDF6EE; color: #0B6E52; }
 .tag.paid { background: var(--paid-soft); color: #8A3F00; }
 .mx-why { margin: 0 4px 12px; font-size: 15px; color: var(--muted); }
+
+/* ---------- Trains complets ce matin + SNCF Connect ---------- */
+.sncf-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.sncf-btn {
+  border: 2px solid var(--soft); background: #fff; color: var(--line-ink); cursor: pointer;
+  border-radius: 999px; padding: 7px 14px; font-weight: 700; font-size: 14px;
+}
+.sncf-btn::after { content: ' ↗'; }
+.sncf-btn:hover { border-color: var(--line); }
+.journey.full { background: #F4F5F9; box-shadow: inset 0 0 0 2px #E3E6EF; }
+.journey.full .j-times { color: var(--muted); }
+.journey.full .sncf-btn { margin-top: 10px; }
+.pill.gray { background: #E3E6EF; color: #444B66; }
+.full-route { margin: 0 0 4px; }
+.full-why { margin: 0; font-size: 15px; color: var(--muted); }
+.full-section { margin-top: 26px; }
+.full-section .res-sub { margin: 0 4px 12px; }
+.full-title { font-family: var(--display); font-weight: 800; font-size: 20px; margin: 0 4px 4px; color: #444B66; }
+.results > .full-section:first-child { margin-top: 0; }
+.dest.full { background: #F4F5F9; }
+.dest.full .dest-best b { color: var(--muted); }
+.toast {
+  position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 140%); z-index: 50;
+  max-width: min(92vw, 560px); background: var(--ink); color: #fff; padding: 12px 16px; border-radius: 14px;
+  font-size: 15px; box-shadow: 0 10px 30px rgba(0,0,0,.25); transition: transform .25s;
+}
+.toast.on { transform: translate(-50%, 0); }

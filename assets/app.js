@@ -4,7 +4,7 @@
 
   var CONFIG = window.MAX_CONFIG || {};
   var PAGE = 20;
-  var state = { meta: null, net: null, days: {}, options: [], byCode: {}, loadError: null,
+  var state = { meta: null, net: null, days: {}, full: {}, options: [], byCode: {}, loadError: null,
     reg: null, regPromise: null, regOptions: [], regDays: {}, regCtx: {} };
 
   // ---------------------------------------------------------------- outils
@@ -70,7 +70,7 @@
       showFreshness();
       setupDates();
       fillRegions();
-      loadRegional();
+      loadRegional().catch(function () { /* onglet Max + TER indisponible : message affiché à la recherche */ });
     }).catch(function (e) {
       state.loadError = e;
       $('fresh').textContent = 'Données indisponibles pour le moment';
@@ -81,7 +81,7 @@
     if (state.days[d]) return state.days[d];
     if (state.meta.days.indexOf(d) === -1) { state.days[d] = Promise.resolve([]); return state.days[d]; }
     state.days[d] = getJSON('data/days/' + d + '.json?v=' + state.meta.stamp)
-      .then(function (x) { return x.rows; })
+      .then(function (x) { state.full[d] = x.full || []; return x.rows; })
       .catch(function (e) { delete state.days[d]; throw e; });
     return state.days[d];
   }
@@ -363,12 +363,22 @@
         '<div class="stop"><time>' + fmtTime(l.arr) + '</time><span class="st">' + esc(st(l.d).n) + nextDayTag(l.arr) + '</span></div>' +
         '</li>';
     });
+    var jdate = opts.date || opts.day;
     if (j.finalTransfer) {
       h += '<li class="gap walk"><b>Changement de gare :</b> rejoignez ' + esc(st(j.finalTransfer.to).n) +
         ', comptez environ ' + fmtDur(j.finalTransfer.minutes) + ' en transports en commun.</li>';
     }
     h += '</ol>';
     if (j.nCorr > 0) h += '<p class="j-total">Durée totale <b>' + fmtDur(j.duration) + '</b>, ' + plural(j.legs.length, 'réservation', 'réservations') + ' MAX à faire.</p>';
+    if (jdate) {
+      h += '<div class="sncf-row">';
+      j.legs.forEach(function (l, i) {
+        h += j.legs.length > 1
+          ? '<button type="button" class="sncf-btn" data-sncf="' + esc(st(l.o).n + '|' + st(l.d).n + '|' + (l.dep >= 1440 ? addDays(jdate, 1) : jdate) + '|' + l.dep) + '">Vérifier le train ' + (i + 1) + ' sur SNCF Connect</button>'
+          : connectBtn(st(l.o).n, st(l.d).n, l.dep, jdate);
+      });
+      h += '</div>';
+    }
     return h + '</article>';
   }
 
@@ -383,6 +393,83 @@
     }
     return '<li class="gap"><b>Correspondance :</b> ' + fmtDur(s.wait) + ' à ' + esc(st(s.from).n) + '.</li>';
   }
+
+  // ---------------------------------------------------------------- trains complets ce matin + SNCF Connect
+  /** Trains directs complets en Max au relevé du matin, de A vers B (ids de gares), dans la plage horaire */
+  function fullDirect(d, fromIds, toIds, t1, t2, exclude) {
+    var rows = state.full[d] || [], seen = {}, out = [];
+    rows.forEach(function (r) {
+      if (fromIds.indexOf(r[1]) === -1 || (toIds && toIds.indexOf(r[2]) === -1)) return;
+      if (r[3] < t1 || r[3] > t2) return;
+      var k = r[0] + '@' + r[3] + '>' + st(r[2]).k;
+      if (seen[k] || (exclude && exclude[r[0] + '@' + r[3]])) return;
+      seen[k] = 1;
+      out.push({ t: r[0], o: r[1], d: r[2], dep: r[3], arr: r[4] });
+    });
+    return out.sort(function (a, b) { return a.dep - b.dep || a.arr - b.arr; });
+  }
+
+  function releve() {
+    var m = state.meta && state.meta.sourceUpdatedAt;
+    if (!m) return 'au dernier relevé SNCF';
+    var dt = new Date(m);
+    return 'au relevé SNCF de ' + dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' }).replace(':', 'h');
+  }
+
+  function connectBtn(o, d, dep, date) {
+    return '<button type="button" class="sncf-btn" data-sncf="' + esc(o + '|' + d + '|' + date + '|' + dep) + '">' +
+      'Vérifier sur SNCF Connect</button>';
+  }
+
+  function fullCardHTML(l, date, showDate) {
+    return '<article class="journey full"><div class="j-head">' +
+      '<span class="j-times">' + fmtTime(l.dep) + ' → ' + fmtTime(l.arr) + '</span>' +
+      (showDate ? '<span class="pill">' + esc(fmtDate(date)) + '</span>' : '') +
+      '<span class="pill">' + fmtDur(l.arr - l.dep) + '</span><span class="pill gray">Complet ce matin</span></div>' +
+      '<p class="full-route"><b>' + esc(st(l.o).n) + '</b> → <b>' + esc(st(l.d).n) + '</b>' + nextDayTag(l.arr) + ' · train n° ' + esc(l.t) + '</p>' +
+      '<p class="full-why">Pas de place à 0 € ' + esc(releve()) + '. Une place a pu se libérer depuis : à revérifier.</p>' +
+      connectBtn(st(l.o).n, st(l.d).n, l.dep, date) + '</article>';
+  }
+
+  function fullSectionHTML(list, date) {
+    if (!list.length) return '';
+    var h = '<div class="full-section"><h3 class="full-title">Complets en Max ce matin, à revérifier</h3>' +
+      '<p class="res-sub">Ces trains n\'avaient plus de place à 0 € ' + esc(releve()) +
+      '. Des places se libèrent souvent dans la journée (annulations) : un coup d\'œil sur SNCF Connect peut valoir le coup.</p><div class="journeys">';
+    list.forEach(function (l) { h += fullCardHTML(l, date); });
+    return h + '</div></div>';
+  }
+
+  var MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+  function connectPhrase(o, d, date, dep) {
+    var p = date.split('-');
+    var clean = function (n) { return n.replace(/\s*\(.*?\)\s*/g, ' ').trim(); };
+    return clean(o) + ' ' + clean(d) + ' le ' + (+p[2]) + ' ' + MOIS[+p[1] - 1] + ' à ' + Math.floor(dep % 1440 / 60) + 'h' + pad(dep % 60);
+  }
+
+  function toast(text) {
+    var t = $('toast');
+    if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+    t.textContent = text;
+    t.classList.add('on');
+    clearTimeout(t._h);
+    t._h = setTimeout(function () { t.classList.remove('on'); }, 6000);
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-sncf]');
+    if (!b) return;
+    var x = b.dataset.sncf.split('|');
+    var phrase = connectPhrase(x[0], x[1], x[2], +x[3]);
+    window.open('https://www.sncf-connect.com/', '_blank', 'noopener');
+    var done = function (ok) {
+      toast(ok ? 'Recherche copiée : collez-la dans la barre de recherche de SNCF Connect (« ' + phrase + ' »).'
+        : 'Tapez dans SNCF Connect : « ' + phrase + ' »');
+    };
+    try {
+      navigator.clipboard.writeText(phrase).then(function () { done(true); }, function () { done(false); });
+    } catch (err) { done(false); }
+  });
 
   // ---------------------------------------------------------------- module 1
   var explore = { data: null, tab: 'direct', sort: 'fast' };
@@ -411,7 +498,7 @@
       var key = st(s).k;
       var reg = st(s).r;
       if (region && reg !== region) return;
-      var D = dests[key] || (dests[key] = { key: key, name: cityName(s), region: reg, direct: [], conn: [], ids: cityIdsOf(s) });
+      var D = dests[key] || (dests[key] = { key: key, name: cityName(s), region: reg, direct: [], conn: [], full: [], ids: cityIdsOf(s) });
       D[kind].push({ date: date, j: j });
     }
     var chain = Promise.resolve();
@@ -423,6 +510,12 @@
             truncated = truncated || r.truncated;
             Object.keys(r.direct).forEach(function (s) { r.direct[s].forEach(function (j) { add('direct', +s, date, j); }); });
             Object.keys(r.connections).forEach(function (s) { r.connections[s].forEach(function (j) { add('conn', +s, date, j); }); });
+            var ok = {};
+            Object.keys(r.direct).forEach(function (s) { r.direct[s].forEach(function (j) { ok[j.legs[0].t + '@' + j.legs[0].dep] = 1; }); });
+            fullDirect(date, from.ids, null, opts.fromMin, opts.toMin, ok).forEach(function (l) {
+              if (st(l.d).k === st(from.ids[0]).k || l.arr - l.dep > opts.maxDuration) return;
+              add('full', l.d, date, { dep: l.dep, duration: l.arr - l.dep, l: l });
+            });
             res();
           }, 20);
         });
@@ -445,15 +538,17 @@
     var all = Object.keys(X.dests).map(function (k) { return X.dests[k]; });
     var direct = all.filter(function (d) { return d.direct.length; });
     var conn = all.filter(function (d) { return d.conn.length; });
+    var fullD = all.filter(function (d) { return d.full.length; });
     var when = X.dates.length > 1 ? 'du ' + fmtDate(X.dates[0]) + ' au ' + fmtDate(X.dates[X.dates.length - 1]) : fmtDate(X.dates[0], true);
 
-    if (!direct.length && !conn.length) {
+    if (!direct.length && !conn.length && !fullD.length) {
       empty(out, 'Aucune destination à 0 € trouvée', 'Aucun train MAX disponible depuis ' + X.from.label + ' ' + when +
         ' avec ces filtres. Essayez une autre date, élargissez les horaires ou retirez le filtre de région.');
       return;
     }
-    var list = explore.tab === 'direct' ? direct : conn;
-    var kind = explore.tab === 'direct' ? 'direct' : 'conn';
+    if (!direct.length && !conn.length && explore.tab !== 'full') explore.tab = 'full';
+    var kind = explore.tab;
+    var list = kind === 'direct' ? direct : kind === 'conn' ? conn : fullD;
     list.forEach(function (d) {
       var items = d[kind];
       d._best = Math.min.apply(null, items.map(function (x) { return x.j.duration; }));
@@ -470,10 +565,12 @@
       '<div class="subtabs" role="tablist">' +
       '<button role="tab" data-t="direct" aria-selected="' + (kind === 'direct') + '">Trajets directs<span class="count">' + direct.length + '</span></button>' +
       '<button role="tab" data-t="conn" aria-selected="' + (kind === 'conn') + '">Avec correspondances<span class="count">' + conn.length + '</span></button>' +
-      '</div>';
+      '<button role="tab" data-t="full" aria-selected="' + (kind === 'full') + '">Complets ce matin<span class="count">' + fullD.length + '</span></button>' +
+      '</div>' +
+      (kind === 'full' ? '<p class="res-sub" style="margin:0 4px 12px">Trains directs sans place à 0 € ' + esc(releve()) + '. Des places se libèrent souvent dans la journée : à revérifier sur SNCF Connect.</p>' : '');
     if (!list.length) {
-      h += '<div class="state"><h3>' + (kind === 'direct' ? 'Aucun trajet direct' : 'Aucune destination de plus avec correspondances') + '</h3><p>' +
-        (kind === 'direct' ? 'Regardez l\'onglet « Avec correspondances ».' : 'Toutes les destinations sont déjà accessibles en direct, ou rien d\'autre n\'est disponible.') + '</p></div>';
+      h += '<div class="state"><h3>' + (kind === 'direct' ? 'Aucun trajet direct' : kind === 'conn' ? 'Aucune destination de plus avec correspondances' : 'Aucun train complet') + '</h3><p>' +
+        (kind === 'direct' ? 'Regardez l\'onglet « Avec correspondances ».' : kind === 'conn' ? 'Toutes les destinations sont déjà accessibles en direct, ou rien d\'autre n\'est disponible.' : 'Tous les trains directs de ce départ ont des places à 0 €, ou il n\'y en a pas d\'autres.') + '</p></div>';
       out.innerHTML = h;
       bindExploreTabs(out);
       return;
@@ -498,7 +595,7 @@
         chips = Object.keys(times).map(Number).sort(function (a, b) { return a - b; }).map(function (t) { return '<span>' + fmtTime(t) + '</span>'; });
       }
       if (chips.length > 8) chips = chips.slice(0, 8).concat(['<span>+' + (chips.length - 8) + '</span>']);
-      h += '<div class="dest"><button type="button" aria-expanded="false" data-i="' + i + '">' +
+      h += '<div class="dest' + (kind === 'full' ? ' full' : '') + '"><button type="button" aria-expanded="false" data-i="' + i + '">' +
         '<span class="dest-name">' + esc(d.name) + '</span>' +
         '<span class="dest-best"><b>' + fmtDur(d._best) + '</b><span>' + plural(items.length, 'option', 'options') + '</span></span>' +
         '<span class="dest-region">' + esc(d.region === 'Autre' ? '' : d.region) + '</span>' +
@@ -539,7 +636,7 @@
     function page() {
       var html = '';
       items.slice(shown, shown + 6).forEach(function (x) {
-        html += journeyHTML(x.j, { date: X.dates.length > 1 ? x.date : null });
+        html += kind === 'full' ? fullCardHTML(x.j.l, x.date, X.dates.length > 1) : journeyHTML(x.j, { date: X.dates.length > 1 ? x.date : null, day: x.date });
       });
       box.insertAdjacentHTML('beforeend', html);
       shown += 6;
@@ -598,7 +695,9 @@
         var byTime = function (a, b) { return (a.dep - b.dep) || (a.arr - b.arr) || (a.nCorr - b.nCorr); };
         r.best = r.best.slice().sort(byTime);
         r.journeys = r.journeys.slice().sort(byTime);
-        route.res = { A: A, B: B, date: date, r: r };
+        var t1 = toMin($('rt-t1').value, 0), t2 = toMin($('rt-t2').value, 1439), ok = {};
+        r.journeys.forEach(function (j) { if (j.legs.length === 1) ok[j.legs[0].t + '@' + j.legs[0].dep] = 1; });
+        route.res = { A: A, B: B, date: date, r: r, full: fullDirect(date, A.ids, B.ids, t1, t2, ok) };
         route.view = 'best';
         route.shown = PAGE;
         renderRoute();
@@ -611,13 +710,15 @@
     var title = '<div class="res-head"><h2 class="res-title">' + esc(R.A.label) + ' → ' + esc(R.B.label) + '</h2>' +
       '<p class="res-sub">' + esc(fmtDate(R.date, true)) + '</p></div>';
     if (!r.journeys.length) {
-      empty(out, 'Aucun train à 0 € pour ce trajet ce jour-là',
-        'Même en combinant jusqu\'à 5 trains (4 correspondances de 3 h maximum), aucune solution n\'est disponible. Essayez une autre date, ou créez une alerte pour être prévenu si une place se libère.',
+      empty(out, 'Aucun train à 0 € pour ce trajet ' + releve(),
+        (R.full.length ? 'Mais ' + plural(R.full.length, 'train direct était complet', 'trains directs étaient complets') + ' ce matin et une place a pu se libérer : voir ci-dessous. ' : 'Même en combinant jusqu\'à 5 trains (4 correspondances de 3 h maximum), aucune solution n\'est disponible. ') +
+        'Vous pouvez aussi essayer une autre date, ou créer une alerte.',
         [
           { label: 'Essayer le lendemain', run: function () { $('rt-date').value = addDays(R.date, 1); runRoute(); } },
           { label: 'Créer une alerte', secondary: true, run: function () { prefillAlert(R.A, R.B, R.date); } }
         ]);
       out.insertAdjacentHTML('afterbegin', title);
+      out.insertAdjacentHTML('beforeend', fullSectionHTML(R.full, R.date));
       return;
     }
     var list = route.view === 'best' ? r.best : r.journeys;
@@ -631,12 +732,13 @@
         : 'Toutes les combinaisons possibles, triées par heure de départ.') +
       (r.truncated ? ' La recherche a été écourtée pour rester rapide : certaines combinaisons très longues peuvent manquer.' : '') +
       '</p><div class="journeys">';
-    list.slice(0, route.shown).forEach(function (j) { h += journeyHTML(j); });
+    list.slice(0, route.shown).forEach(function (j) { h += journeyHTML(j, { day: R.date }); });
     h += '</div>';
     if (list.length > route.shown) {
       h += '<div class="more-results"><button type="button" class="go secondary" id="rt-more">Afficher ' +
         Math.min(PAGE, list.length - route.shown) + ' trajets de plus</button></div>';
     }
+    h += fullSectionHTML(R.full, R.date);
     out.innerHTML = h;
     out.querySelectorAll('.subtabs button').forEach(function (b) {
       b.addEventListener('click', function () { route.view = b.dataset.v; route.shown = PAGE; renderRoute(); });
