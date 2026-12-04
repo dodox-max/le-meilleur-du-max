@@ -1,7 +1,7 @@
 {
   "sourceUpdatedAt": "2026-12-04T05:23:12+00:00",
-  "fetchedAt": "2026-12-04T05:31:53.201Z",
-  "stamp": "mx8jqnrj",
+  "fetchedAt": "2026-12-04T12:46:28.262Z",
+  "stamp": "mx8z9jbe",
   "days": [
     "2026-12-04",
     "2026-12-05",
@@ -35,5 +35,6 @@
     "2027-01-02"
   ],
   "trips": 65027,
-  "stations": 224
+  "fullTrips": 273831,
+  "stations": 315
 }
